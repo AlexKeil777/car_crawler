@@ -1,13 +1,11 @@
-"""python test_comps.py: everything that runs without the shops and Copilot, a few seconds"""
+"""python test_comps.py: everything that runs without AutoScout24 and Copilot, a few seconds"""
 
-import json
 import random
 import statistics
-from types import SimpleNamespace
 
-from comps import THIS_YEAR, by_likeness, clean, estimate, fuel, gearbox, mobile_de, mobile_offers, number, plausible, slug
+from comps import THIS_YEAR, by_likeness, clean, estimate, fuel, gearbox, number, plausible, slug
 
-# reading what the shops write
+# reading what AutoScout24 writes
 assert [number(t) for t in ("219.850 km", "110 kW (150 PS)", "1.968 cm³", "unknown", None)] == [219850, 110, 1968, None, None]
 assert [slug(t) for t in ("Citroën", "Model 3", "ID.3", "Mercedes-Benz", "../up!")] == ["citroen", "model-3", "id.3", "mercedes-benz", "up!"]
 assert [fuel(t) for t in ("Benzin", "Elektro", "Elektro/Benzin", "Hybrid (Diesel/Elektro)", "Autogas (LPG)", None)] == ["petrol", "electric", "hybrid", "hybrid", "gas", None]  # fmt: skip
@@ -17,22 +15,6 @@ assert [gearbox(t) for t in ("Schaltgetriebe", "Schaltung", "Halbautomatik", Non
 car = clean({"make": "Volkswagen", "model": "Golf", "year": 2016, "built_from": "2012 (Mk7)", "power_kw": "110 kW", "ccm": 2.0, "fuel": "diesel", "gearbox": "DSG"})
 assert [car[k] for k in ("year", "built_from", "built_to", "power_kw", "ccm", "fuel", "gearbox")] == [2016, 2012, None, 110, None, "diesel", None]
 
-
-# mobile.de's page: offers as JSON inside JavaScript strings, split anywhere
-def page(search: str, *items: dict) -> str:
-    text = json.dumps({"search": search, "listings": items}, separators=(",", ":"))
-    return "".join(f"<script>self.__next_f.push([1,{json.dumps(part)}])</script>" for part in (text[:90], text[90:]))
-
-
-ad = {"id": 7, "make": {"localized": "Volkswagen"}, "model": {"localized": "Golf"}, "price": {"grs": {"amount": 9000}},
-      "attr": {"cn": "DE", "fr": "03/2016", "pw": "150 PS", "ml": "120.000 km", "ft": "Diesel", "tr": "Schaltung", "c": "EstateCar"}}  # fmt: skip
-offers = mobile_offers(page("ms=25200%3B14%3B%3B&s=Car", ad, ad | {"id": 8, "hasDamage": True}, ad | {"id": 9, "attr": {"cn": "AT"}}), "volkswagen")
-assert list(offers) == [7]  # not the damaged one, not the one abroad
-assert [offers[7][k] for k in ("price", "km", "year", "power_kw", "fuel", "gearbox", "body")] == [9000, 120000, 2016, 110, "diesel", "manual", "estate"]
-assert mobile_offers(page("ms=25200%3B%3B%3B&s=Car", ad), "Volkswagen") == {}  # a page for the whole make
-assert mobile_offers("<h1>Zugriff verweigert</h1>", "Volkswagen") == {}
-changed = SimpleNamespace(status=200, text=lambda: page("ms=25200%3B14", {"attr": {"cn": "DE"}}))  # a page built differently one day
-assert mobile_de(SimpleNamespace(goto=lambda *_, **__: changed), {"make": "Volkswagen", "model": "Golf"}) == []  # says so, goes on
 
 # a made-up market with a known price formula
 random.seed(0)
@@ -51,8 +33,7 @@ nonsense = [offer() | bad for bad in ({"price": 1}, {"price": 9_999_999}, {"powe
 unusual = [offer(year=THIS_YEAR - 12, power_kw=330, km=90_000 + n) | {"price": 45_000 + n} for n in range(3)]  # a dear sports version
 unusual += [offer(year=THIS_YEAR - 4, km=170), offer(year=THIS_YEAR - 1, km=190_000), offer(fuel="electric", ccm=1)]  # all real
 nonsense += [offer(year=THIS_YEAR - 12, power_kw=440) | {"price": 199}]  # the only one of its kind: nothing to compare its price with
-elsewhere = [o | {"site": "mobile.de"} for o in market[:100]]  # the same cars on the other shop
-good = plausible(market + unusual + nonsense + elsewhere)
+good = plausible(market + unusual + nonsense + market[:100])  # the last 100 are listed twice
 assert len(good) == len(plausible(market)) + len(unusual) >= 1490  # nonsense and cars listed twice go, the rest stays
 
 known = offer(year=THIS_YEAR - 6, power_kw=110, km=90_000)

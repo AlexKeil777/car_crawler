@@ -1,10 +1,10 @@
-"""What is a car worth? Values it by VIN and mileage, from what AutoScout24 and mobile.de offer in Germany right now.
+"""What is a car worth? Values it by VIN and mileage, from what AutoScout24 offers in Germany right now.
 
     python comps.py WVWZZZAUZGW123456 85000
 
 1. decode_vin: the GitHub Copilot CLI searches the web for the car behind the VIN -> data/<VIN>.json. Edit that file to
    correct or fill in a field, delete it to look the VIN up again.
-2. autoscout24, mobile_de: the offers for this make and model, by relevance -> data/<make>-<model>.offers.json
+2. autoscout24: every offer for this make and model -> data/<make>-<model>.offers.json
 3. plausible, estimate: nonsense out, a random forest on 80 % of the offers, its error on the other 20 %, the value.
 4. most_similar: Copilot picks the five offers most like the car.
 """
@@ -21,7 +21,7 @@ import unicodedata
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page, sync_playwright
@@ -35,11 +35,10 @@ THIS_YEAR = date.today().year
 AS24 = "https://www.autoscout24.de"
 AS24_CAP = 4000  # offers one search hands out, however many it finds
 FETCH_JSON = "async url => { const r = await fetch(url); if (!r.ok) throw Error('HTTP ' + r.status); return r.json() }"
-# The shops' names for the body. Sellers list the same hatchback as small car or as sedan, so these two are one here.
+# AutoScout24's body types. Sellers list the same hatchback as small car or as sedan, so these two are one here.
 AS24_BODIES = {1: "sedan/hatchback", 6: "sedan/hatchback", 2: "convertible", 3: "coupe", 4: "suv", 5: "estate", 12: "van", 13: "van", 7: "other"}  # fmt: skip
-MOBILE_BODIES = {"SmallCar": "sedan/hatchback", "Limousine": "sedan/hatchback", "Cabrio": "convertible", "SportsCar": "coupe", "OffRoad": "suv", "EstateCar": "estate", "Van": "van"}  # fmt: skip
 
-# What the forest learns from: filled in nearly every offer of both shops, and either in the VIN or given. Previous
+# What the forest learns from: filled in nearly every offer, and either in the VIN or given. Previous
 # owners are neither: no VIN lookup knows them, and AutoScout24's result list leaves them out.
 NUMBERS = ("km", "year", "power_kw", "ccm")
 WORDS = ("fuel", "gearbox", "body", "condition")
@@ -79,7 +78,7 @@ def number(text) -> int | None:
 
 
 def slug(name: str) -> str:
-    """A name as the shops write it in their addresses: "Citroën" -> "citroen", "Model 3" -> "model-3"."""
+    """A name as AutoScout24 writes it in its addresses: "Citroën" -> "citroen", "Model 3" -> "model-3"."""
     plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9.!+]+", "-", plain).strip("-.")
 
@@ -142,7 +141,6 @@ def as24_offer(item: dict, body: str) -> dict:
     details = {d["ariaLabel"]: d["data"] for d in item["vehicleDetails"]}
     new = car.get("offerType") == "N"
     return {
-        "site": "AutoScout24",
         "title": f"{car['make']} {car['model']} {car.get('modelVersionInput') or ''}".strip(),
         "price": item["price"].get("priceRaw"),
         "km": number(seen.get("mileage")),
@@ -197,51 +195,6 @@ def autoscout24(page: Page, car: dict) -> list[dict]:
     except BrowserError as e:
         print(f"\nAutoScout24 stopped answering, going on with what is there: {e.message.splitlines()[0]}", file=sys.stderr)
     print(f"\rAutoScout24: {len(offers):,} of {total:,} offers")
-    return list(offers.values())
-
-
-def mobile_offers(html: str, make: str) -> dict[int, dict]:
-    """The offers in a model page of mobile.de: a result list, or a landing page with several lists."""
-    # The page's data comes as strings in script tags (Next.js); joined, they hold the offers as JSON lists.
-    chunks = re.findall(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html)
-    text = "".join(json.loads(chunk) for chunk in chunks)
-    if not re.search(r'\bms=\d+;[^&"]*\w', unquote(text)):  # its search names a make only: other models too
-        return {}
-    offers = {}
-    for start in re.finditer(r'"listings":(?=\[)', text):
-        for item in json.JSONDecoder().raw_decode(text, start.end())[0]:
-            attr = item.get("attr") if isinstance(item, dict) else None
-            if not attr or item.get("hasDamage") or attr.get("cn") != "DE" or slug(item["make"]["localized"]) != slug(make):
-                continue
-            power, new = attr.get("pw") or "", not attr.get("fr")
-            kw = number(power)
-            offers[item["id"]] = {
-                "site": "mobile.de",
-                "title": item.get("title") or f"{item['make']['localized']} {item['model']['localized']}",
-                "price": item["price"].get("grs", {}).get("amount"),
-                "km": number(attr.get("ml")),
-                "year": THIS_YEAR if new else number(attr["fr"][-4:]),
-                "power_kw": kw if kw is None or "kW" in power else round(kw * 0.7355),  # some lists give PS only
-                "ccm": number(attr.get("cc")),
-                "fuel": fuel(attr.get("ft")),
-                "gearbox": gearbox(attr.get("tr")),
-                "body": MOBILE_BODIES.get(attr.get("c"), "other"),
-                "condition": "new" if new else "used",
-                "url": item.get("url") or f"https://suchen.mobile.de/fahrzeuge/details.html?id={item['id']}&vip=1",
-            }
-    return offers
-
-
-def mobile_de(page: Page, car: dict) -> list[dict]:
-    """The offers on the model's page, visited once. Scrolling on, or a second visit soon after, ends in "Zugriff
-    verweigert" (22 Dec 2026): mobile.de refuses automated browsers there, and that is respected."""
-    url = f"https://suchen.mobile.de/auto/{slug(car['make'])}-{slug(car['model'])}.html"
-    try:
-        answer = page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        offers, status = mobile_offers(answer.text(), car["make"]), f"HTTP {answer.status}"
-    except Exception as e:  # whatever goes wrong here must not cost the offers collected before
-        offers, status = {}, repr(e)[:150]
-    print(f"mobile.de: {len(offers)} offers, the first page only" if offers else f"mobile.de: no offers from {url} ({status})")
     return list(offers.values())
 
 
@@ -346,7 +299,7 @@ def main() -> None:
     with sync_playwright() as p:
         # an ordinary Edge window, off the screen so that it isn't in the way
         browser = p.chromium.launch(channel="msedge", headless=False, args=["--window-position=-32000,-32000"])
-        offers = autoscout24(browser.new_page(locale="de-DE"), car) + mobile_de(browser.new_page(locale="de-DE"), car)
+        offers = autoscout24(browser.new_page(locale="de-DE"), car)
         browser.close()
     file = DATA / f"{slug(car['make'])}-{slug(car['model'])}.offers.json"
     file.write_text(json.dumps(offers, indent=1, ensure_ascii=False), "utf-8")
@@ -363,7 +316,7 @@ def main() -> None:
     print()
     print("Copilot picks the most similar offers ...")
     for o, why in most_similar(car, by_likeness(car, good)[:25]):
-        print(f"{o['price']:>8,} EUR  {o['km']:>7,} km  {o['year']}  {o['power_kw'] or '?'} kW  {o['site']}: {o['title'][:70]}")
+        print(f"{o['price']:>8,} EUR  {o['km']:>7,} km  {o['year']}  {o['power_kw'] or '?'} kW  {o['title'][:70]}")
         print(*(f"    {line}" for line in (why, o["url"]) if line), sep="\n")
 
 

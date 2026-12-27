@@ -2,14 +2,14 @@
 
 Find out what a car is worth from what comparable cars are on the market for right now.
 
-Give it a VIN (Fahrgestellnummer) and the mileage. It finds out which car that is, collects the offers for this make and model on [AutoScout24](https://www.autoscout24.de) and [mobile.de](https://www.mobile.de), trains a price model on them, and prints the car's value and the five most similar offers with links.
+Give it a VIN (Fahrgestellnummer) and the mileage. It finds out which car that is, collects the offers for this make and model on [AutoScout24](https://www.autoscout24.de), trains a price model on them, and prints the car's value and the five most similar offers with links.
 
-> **Status:** prototype. German offers only. The value rests almost entirely on AutoScout24, because mobile.de mostly shuts out automated browsers ([details](#mobilede)).
+> **Status:** prototype. One marketplace, German offers only.
 
 ## How it works
 
 1. **Decode the VIN.** The GitHub Copilot CLI searches the web for the car behind the VIN: make, model, year, power, displacement, fuel, gearbox, body.
-2. **Collect the offers.** Every AutoScout24 offer in Germany for this make and model, sorted by relevance, with no other restriction, plus what mobile.de shows. Both sites leave out damaged cars by default. The offers are stored as JSON.
+2. **Collect the offers.** Every AutoScout24 offer in Germany for this make and model, sorted by relevance, with no other restriction. The site leaves out damaged cars by default. The offers are stored as JSON.
 3. **Remove nonsense.** Typos (a price five times too high for the year and power, 857,899 km on a three-year-old car), placeholder prices, and cars listed twice.
 4. **Train the model.** A random forest learns the price from 80 % of the offers. The other 20 % show how far off it typically is.
 5. **Value the car.** The model gets the characteristics from step 1 and your mileage. Copilot then picks the five most similar offers.
@@ -43,14 +43,13 @@ For example, with a made-up VIN and the output shortened:
 Mazda CX-5 2.5 Skyactiv-G 194 AWD, 85,000 km
   year ?, power_kw 143, ccm 2488, fuel petrol, gearbox automatic, body suv
   Not found for this VIN: year. Taken from similar offers unless you fill it in in data/JMZKFGWMA00123456.json
-AutoScout24: 2,620 of 2,650 offers
-mobile.de: 24 offers, the first page only
-2,644 offers -> data/mazda-cx-5.offers.json; 2,324 of them complete, plausible and not listed twice
+AutoScout24: 2,671 of 2,672 offers
+2,671 offers -> data/mazda-cx-5.offers.json; 2,359 of them complete, plausible and not listed twice
 
-Value: 20,998 EUR (asking price; on similar cars it had not seen, the model is typically 5% off)
-  20,034 to 25,082 EUR, depending on year
+Value: 21,519 EUR (asking price; on similar cars it had not seen, the model is typically 5% off)
+  20,513 to 25,308 EUR, depending on year
 
-  25,990 EUR   85,050 km  2021  143 kW  AutoScout24: Mazda CX-5 2.5 194PS AWD Advantage 360°,Led,Shz
+  25,990 EUR   85,050 km  2021  143 kW  Mazda CX-5 2.5 194PS AWD Advantage 360°,Led,Shz
     Exact engine, AWD, automatic, and mileage; 2021 Advantage trim.
     https://www.autoscout24.de/angebote/...
   (four more)
@@ -83,18 +82,18 @@ Delete the file to have the VIN looked up again.
 
 ## The model
 
-A characteristic is used if the shops fill it in reliably **and** it is known for the car being valued:
+A characteristic is used if sellers fill it in reliably **and** it is known for the car being valued:
 
-| Characteristic | Filled in on AutoScout24 | Filled in on mobile.de | Known from |
-| --- | --- | --- | --- |
-| Mileage | 99–100 % | 100 % | you |
-| Year of first registration | 100 % | 100 % | VIN (often the model year) |
-| Power | 100 % | 98–100 % | VIN |
-| Displacement | 98–99 % | 63–100 % | VIN |
-| Fuel, gearbox, body | 100 % | 100 % | VIN |
-| Condition (new or used) | 100 % | 100 % | assumed: used |
+| Characteristic | Filled in on AutoScout24 | Known from |
+| --- | --- | --- |
+| Mileage | 99–100 % | you |
+| Year of first registration | 100 % | VIN (often the model year) |
+| Power | 100 % | VIN |
+| Displacement | 98–99 % | VIN |
+| Fuel, gearbox, body | 100 % | VIN |
+| Condition (new or used) | 100 % | assumed: used |
 
-Measured on 2,650 Mazda CX-5, 3,108 Mercedes-Benz C 220 (AutoScout24) and 403 offers on mobile.de. New cars have no registration yet and count as this year's.
+Measured on 2,650 Mazda CX-5 and 3,108 Mercedes-Benz C 220. New cars have no registration yet and count as this year's.
 
 **Previous owners are left out.** No VIN lookup knows them, and AutoScout24 leaves them out of its result list. They would hardly change the value: in a test with the owner counts added, four or more owners instead of one lowered the price by about 1 %, and the model's average error improved by less than 1 %.
 
@@ -117,17 +116,9 @@ The error printed with each value is measured the same way, on the similar cars 
 
 ## Known limitations
 
-### mobile.de
-
-mobile.de protects itself against automated browsers. In three full test runs (December 2026) it showed its first page of results once, with 24 offers, and refused twice. As soon as the browser scrolls on, it is shut out. The script respects that: it opens one page per run, takes the offers on it, and does not disguise itself. If mobile.de refuses, the value rests on AutoScout24 alone, and the script says so.
-
-The official way to the full list is mobile.de's [Search API](https://services.mobile.de/docs/search-api.html), which needs access data that mobile.de gives to dealers.
-
-### AutoScout24
-
 - One search hands out at most 4,000 offers. For more common models the script repeats the search for each year of registration, so that it gets practically all of them (13,929 of 13,933 in a test).
 - The script relies on the site's page structure and can break when that changes.
-- Check the shops' terms of use before you run this often or for business.
+- Check the site's terms of use before you run this often or for business.
 
 ## Privacy
 
@@ -139,4 +130,4 @@ The VIN is sent to GitHub Copilot, which passes it on to the websites it looks i
 python test_comps.py
 ```
 
-Checks everything that runs without the shops and Copilot, and prints `ok`: reading the offers, removing nonsense, finding similar offers, and the model on a made-up market.
+Checks everything that runs without AutoScout24 and Copilot, and prints `ok`: reading the offers, removing nonsense, finding similar offers, and the model on a made-up market.
